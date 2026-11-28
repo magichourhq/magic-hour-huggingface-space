@@ -209,7 +209,17 @@
         const result = $(".result", form);
         let client;
         try {
-          client = new MagicHourClient({ apiKey: $("#key").value });
+          client = new MagicHourClient({
+            apiKey: $("#key").value,
+            fetch: (input, init) => {
+              const headers = new Headers(init?.headers);
+              if (String(input).startsWith("https://api.magichour.ai/v1/") && headers.has("Authorization")) {
+                headers.set("X-MagicHour-Source", "huggingface");
+                init = { ...init, headers };
+              }
+              return fetch(input, init);
+            },
+          });
         } catch (error) {
           setStatus(form, error.message, true);
           return;
