@@ -115,6 +115,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="true" aria-controls="image-panel" id="image-tab">Image</button>
         <button role="tab" aria-selected="false" aria-controls="video-panel" id="video-tab">Text to video</button>
+        <button role="tab" aria-selected="false" aria-controls="resume-panel" id="resume-tab">Resume</button>
       </div>
 
       <form id="image-panel" role="tabpanel" aria-labelledby="image-tab">
@@ -174,6 +175,28 @@
         </div>
       </form>
 
+      <form id="resume-panel" role="tabpanel" aria-labelledby="resume-tab" hidden>
+        <div class="controls">
+          <label for="resume-kind">Project type</label>
+          <select id="resume-kind">
+            <option value="image">Image</option>
+            <option value="video">Video</option>
+          </select>
+          <label for="resume-id">Project ID</label>
+          <input id="resume-id" required autocomplete="off" spellcheck="false" />
+          <p class="muted" style="margin-top: 6px">
+            Use the ID shown when generation started and a key from the same account.
+            Checking an existing project uses no additional credits.
+          </p>
+          <button class="generate" type="submit">Resume project</button>
+        </div>
+        <div class="output">
+          <div class="status" role="status"></div>
+          <div class="result"></div>
+          <p class="placeholder muted">Your existing image or video appears here.</p>
+        </div>
+      </form>
+
       <footer class="muted">
         <a href="https://docs.magichour.ai" target="_blank" rel="noreferrer">API documentation</a> ·
         <a href="https://magichour.ai/api" target="_blank" rel="noreferrer">Pricing</a> ·
@@ -202,9 +225,18 @@
         status.classList.toggle("error", isError);
       }
 
-      // Starts one paid generation, waits for it, and shows the result. Never retries the create
-      // request: if it fails, the generation may still have started.
-      async function generate(form, kind, endpoint, body) {
+      function showRecovery(form, kind, id, message) {
+        setStatus(form, message, true);
+        if (!id || form.id === "resume-panel") return;
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "generate";
+        retry.textContent = "Resume this project";
+        retry.addEventListener("click", () => showProject(form, kind, { id }));
+        $(".status", form).append(retry);
+      }
+
+      async function showProject(form, kind, { id, endpoint, body }) {
         const button = $(".generate", form);
         const result = $(".result", form);
         let client;
@@ -221,25 +253,33 @@
             },
           });
         } catch (error) {
-          setStatus(form, error.message, true);
+          showRecovery(form, kind, id, error.message);
           return;
         }
         button.disabled = true;
         result.replaceChildren();
-        setStatus(form, "Starting…");
         try {
-          const id = await client.create(endpoint, body);
-          setStatus(form, `Generating project ${id}…`);
+          // Only the generation forms supply an endpoint. Never retry a paid submission.
+          if (endpoint) {
+            setStatus(form, "Starting…");
+            id = await client.create(endpoint, body);
+          }
+          setStatus(form, `Checking project ${id}…`);
           const project = await client.wait(id, kind);
           const url = project.downloads[0].url;
           const media = document.createElement(kind === "image" ? "img" : "video");
-          media.src = url;
-          if (kind === "image") media.alt = body.style.prompt;
+          if (kind === "image") media.alt = body?.style.prompt ?? "Recovered Magic Hour image";
           else media.controls = media.loop = media.playsInline = true;
+          media.addEventListener("error", () => {
+            if (!media.isConnected) return;
+            media.remove();
+            showRecovery(form, kind, id, `Project ${id} is complete, but the file failed to load. Resume to get a fresh link.`);
+          });
+          media.src = url;
           result.append(media);
-          setStatus(form, `Project ${id} is complete. ${project.credits_charged} credits charged.`);
+          setStatus(form, `Project ${id} is complete.` + (endpoint ? ` ${project.credits_charged} credits charged.` : ""));
         } catch (error) {
-          setStatus(form, error.message, true);
+          showRecovery(form, kind, id ?? error.projectId, error.message);
         } finally {
           button.disabled = false;
         }
@@ -247,25 +287,37 @@
 
       $("#image-panel").addEventListener("submit", (event) => {
         event.preventDefault();
-        generate(event.currentTarget, "image", "ai-image-generator", {
+        const body = {
           image_count: 1,
           style: { prompt: $("#image-prompt").value.trim(), tool: "general" },
           aspect_ratio: $("#image-aspect").value,
           resolution: $("#image-resolution").value,
           name: "Hugging Face Space image",
-        });
+        };
+        showProject(event.currentTarget, "image", { endpoint: "ai-image-generator", body });
       });
 
       $("#video-panel").addEventListener("submit", (event) => {
         event.preventDefault();
-        generate(event.currentTarget, "video", "text-to-video", {
+        const body = {
           end_seconds: Number($("#video-duration").value),
           style: { prompt: $("#video-prompt").value.trim() },
           aspect_ratio: $("#video-aspect").value,
           resolution: $("#video-resolution").value,
           audio: $("#video-audio").checked,
           name: "Hugging Face Space video",
-        });
+        };
+        showProject(event.currentTarget, "video", { endpoint: "text-to-video", body });
+      });
+
+      $("#resume-panel").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const id = $("#resume-id").value.trim();
+        if (!id) {
+          setStatus(event.currentTarget, "Enter your project ID.", true);
+          return;
+        }
+        showProject(event.currentTarget, $("#resume-kind").value, { id });
       });
     </script>
   </body>
